@@ -1,0 +1,624 @@
+# CommonWell Patient Match API Specification
+
+## Overview
+
+This document provides the complete API specification for implementing Patient $match functionality against the CommonWell Health Alliance FHIR R4 API. Use this specification to generate code with Copilot or other AI assistants.
+
+---
+
+## 1. API Endpoints
+
+### Base URLs
+
+| Environment | URL |
+|-------------|-----|
+| **Integration** | `https://api.integration.commonwellalliance.lkopera.com/` |
+| **Production** | `https://api.commonwellalliance.lkopera.com/` |
+
+### Patient Match Endpoints
+
+CommonWell provides **two methods** for patient matching:
+
+#### Method 1: REST API (Recommended for IAS)
+
+```
+POST /v2/org/{OrgId}/Patient
+```
+
+This creates/updates a patient and triggers MPI matching.
+
+#### Method 2: FHIR R4 Patient Links
+
+```
+GET /v2/org/{OrgId}/PatientLink/{PatientID}
+GET /v2/org/{OrgId}/PatientLink/?fname={fname}&lname={lname}&dob={dob}&gender={gender}&zip={zip}
+```
+
+Returns confirmed LOLA 2+ matches.
+
+#### Method 3: Get Probable Links
+
+```
+GET /v2/org/{OrgId}/ProbableLink/{PatientID}
+GET /v2/org/{OrgId}/ProbableLink/?fname={fname}&lname={lname}&dob={dob}&gender={gender}&zip={zip}
+```
+
+Returns LOLA 1 probable matches for manual confirmation.
+
+---
+
+## 2. Authentication
+
+### JWT Token (Required for REST API)
+
+All REST requests MUST include a JWT bearer token in the Authorization header:
+
+```
+Authorization: Bearer <JWT_TOKEN>
+```
+
+### JWT Payload Structure
+
+```json
+{
+  "iss": "self",
+  "aud": "urn:commonwellalliance.org",
+  "nbf": 1380560162,
+  "exp": 1380560455,
+  "urn:oasis:names:tc:xacml:2.0:subject:role": "112247003",
+  "urn:oasis:names:tc:xspa:1.0:subject:subject-id": "User Name",
+  "urn:oasis:names:tc:xspa:1.0:subject:organization": "Organization Name",
+  "urn:oasis:names:tc:xspa:1.0:subject:organization-id": "2.16.840.1.113883.3.xxx",
+  "urn:oasis:names:tc:xspa:1.0:subject:purposeofuse": "REQUEST",
+  "urn:oasis:names:tc:xspa:2.0:subject:npi": "1234567890"
+}
+```
+
+### JWT Claims Reference
+
+| Claim | Type | Required | Description |
+|-------|------|----------|-------------|
+| `iss` | string | Yes | MUST be "self" |
+| `aud` | string | Yes | MUST be "urn:commonwellalliance.org" |
+| `nbf` | integer | Yes | Not before (epoch timestamp) |
+| `exp` | integer | Yes | Expiration (max 8 hours from nbf) |
+| `urn:oasis:names:tc:xacml:1.0:subject:subject-id` | string | Yes | User name for HIPAA disclosure |
+| `urn:oasis:names:tc:xspa:1.0:subject:organization` | string | Yes | Organization name |
+| `urn:oasis:names:tc:xspa:1.0:subject:organization-id` | string | Yes | Organization OID |
+| `urn:oasis:names:tc:xspa:1.0:subject:purposeofuse` | string | Yes | Purpose code: TREATMENT, REQUEST, PAYMENT |
+| `urn:oasis:names:tc:xspa:2.0:subject:npi` | string | Recommended | National Provider Identifier |
+
+### For IAS (Individual Access Services)
+
+Add the TEFCA IAS claim with the CLEAR IAL-2 token:
+
+```json
+{
+  "urn:commonwellalliance.org:2.0:tefca_ias:id_token": "<CLEAR_IAL2_TOKEN>"
+}
+```
+
+---
+
+## 3. Patient Object Schema
+
+### Request/Response Patient Object
+
+```json
+{
+  "identifier": [
+    {
+      "value": "patient123",
+      "system": "2.16.840.1.113883.3.xxx.1",
+      "use": "official",
+      "type": {
+        "coding": [
+          {
+            "system": "http://terminology.hl7.org/CodeSystem/v2-0203",
+            "code": "MR"
+          }
+        ]
+      },
+      "period": {
+        "start": "2010-09-12"
+      }
+    }
+  ],
+  "name": [
+    {
+      "family": "Smith",
+      "given": ["John", "William"],
+      "prefix": ["Mr"],
+      "suffix": [],
+      "use": "usual",
+      "text": "John William Smith",
+      "period": {
+        "start": "2010-09-12"
+      }
+    }
+  ],
+  "gender": "M",
+  "birthDate": "1980-01-15",
+  "address": [
+    {
+      "line": ["123 Main Street", "Apt 4B"],
+      "city": "Boston",
+      "state": "MA",
+      "postalCode": "02101",
+      "country": "USA",
+      "use": "home",
+      "type": "both",
+      "period": {
+        "start": "2010-09-12"
+      }
+    }
+  ],
+  "telecom": [
+    {
+      "system": "phone",
+      "value": "(555) 123-4567",
+      "use": "home",
+      "period": {
+        "start": "2010-09-12"
+      }
+    },
+    {
+      "system": "email",
+      "value": "john.smith@email.com",
+      "use": "home"
+    }
+  ],
+  "active": true,
+  "managingOrganization": {
+    "identifier": [
+      {
+        "system": "2.16.840.1.113883.3.xxx"
+      }
+    ],
+    "name": "Organization Name"
+  }
+}
+```
+
+### Field Specifications
+
+| Field | Cardinality | Type | Description |
+|-------|-------------|------|-------------|
+| `identifier` | 1..* | Identifier[] | Patient identifiers (MRN, SSN, DL, etc.) |
+| `identifier.value` | 1..1 | string | **Required** - Unique patient ID |
+| `identifier.system` | 1..1 | string | **Required** - Assigning Authority OID |
+| `identifier.use` | 0..1 | code | official, usual, secondary |
+| `identifier.type.coding.code` | 0..1 | code | MR, SS, DL, PPN (Strong Identifiers) |
+| `name` | 1..* | HumanName[] | Patient name(s) |
+| `name.family` | 1..1 | string | **Required** - Last name |
+| `name.given` | 1..* | string[] | **Required** - First name(s) |
+| `gender` | 1..1 | code | **Required** - M, F, O, U |
+| `birthDate` | 1..1 | date | **Required** - Format: yyyy-MM-dd |
+| `address` | 0..* | Address[] | Patient addresses |
+| `address.postalCode` | 0..1 | string | ZIP code (used for matching) |
+| `telecom` | 0..* | ContactPoint[] | Phone, email, etc. |
+| `active` | 0..1 | boolean | Default: true |
+
+### Strong Identifier Types (for Enhanced Matching)
+
+| Code | Description |
+|------|-------------|
+| `SS` | Social Security Number |
+| `DL` | Driver's License Number |
+| `PPN` | Passport Number |
+| `MR` | Medical Record Number |
+
+---
+
+## 4. Create/Update Patient API
+
+### Request
+
+```http
+POST /v2/org/{OrgId}/Patient
+Content-Type: application/json
+Authorization: Bearer <JWT_TOKEN>
+
+{
+  "identifier": [
+    {
+      "value": "12345",
+      "system": "2.16.840.1.113883.3.xxx.1",
+      "use": "official"
+    }
+  ],
+  "name": [
+    {
+      "family": "Smith",
+      "given": ["John"]
+    }
+  ],
+  "gender": "M",
+  "birthDate": "1980-01-15",
+  "address": [
+    {
+      "line": ["123 Main St"],
+      "city": "Boston",
+      "state": "MA",
+      "postalCode": "02101"
+    }
+  ]
+}
+```
+
+### Response
+
+```json
+{
+  "Patients": [
+    {
+      "Links": {
+        "Self": "https://api.../v2/org/2.16.840.1.../Patient/12345%5e%5e%5e%26...",
+        "PatientLink": "https://api.../v2/org/.../PatientLink/12345%5e%5e%5e%26...",
+        "ResetLink": "https://api.../v2/org/.../Patient/.../ResetLink",
+        "Delete": "https://api.../v2/org/.../Patient/...",
+        "ProbableLink": "https://api.../v2/org/.../ProbableLink/..."
+      },
+      "Patient": {
+        "identifier": [...],
+        "name": [...],
+        "gender": "M",
+        "birthDate": "1980-01-15",
+        "address": [...],
+        "telecom": [...],
+        "active": true,
+        "managingOrganization": {...}
+      }
+    }
+  ],
+  "status": {
+    "message": "Patient successfully created.",
+    "code": 200
+  }
+}
+```
+
+---
+
+## 5. Get Patient Links API (LOLA 2+ Confirmed Matches)
+
+### Request by Patient ID
+
+```http
+GET /v2/org/{OrgId}/PatientLink/{PatientID}
+Authorization: Bearer <JWT_TOKEN>
+```
+
+**PatientID Format:** `IdentifierValue^^^&PatientIdAssignAuthority&ISO`
+
+URL Encoded Example:
+```
+/v2/org/2.16.840.1.113884.3.101/PatientLink/10000%5E%5E%5E%262.16.840.1.113884.3.101.1%26ISO
+```
+
+### Request by Demographics
+
+```http
+GET /v2/org/{OrgId}/PatientLink/?fname={fname}&lname={lname}&dob={dob}&gender={gender}&zip={zip}
+Authorization: Bearer <JWT_TOKEN>
+```
+
+**Required Parameters:** fname, lname, dob (yyyy-MM-dd)
+
+### Response
+
+```json
+{
+  "Patients": [
+    {
+      "Links": {
+        "Self": "v2/org/1.2.840.113549.1.1/Patient/704%5e%5e%5e%261.2.840.113549.1.1.1%26ISO",
+        "Unlink": "v2/org/.../Patient/.../patientLink/{LinkID}/Unlink"
+      },
+      "Patient": {
+        "identifier": [
+          {
+            "value": "704",
+            "system": "1.2.840.113549.1.1.1",
+            "use": "official"
+          }
+        ],
+        "name": [
+          {
+            "family": "Smith",
+            "given": ["John"]
+          }
+        ],
+        "gender": "M",
+        "birthDate": "1980-01-15"
+      }
+    }
+  ]
+}
+```
+
+---
+
+## 6. Get Probable Links API (LOLA 1 Matches)
+
+### Request
+
+```http
+GET /v2/org/{OrgId}/ProbableLink/{PatientID}
+Authorization: Bearer <JWT_TOKEN>
+```
+
+### Response
+
+```json
+{
+  "Patients": [
+    {
+      "Links": {
+        "Self": "v2/org/.../Patient/413%5e%5e%5e%26...%26ISO",
+        "Link": "v2/org/.../Patient/.../PatientLink/{LinkID}/Link",
+        "Unlink": "v2/org/.../Patient/.../PatientLink/{LinkID}/Unlink"
+      },
+      "Patient": {
+        "identifier": [...],
+        "name": [...],
+        "gender": "M",
+        "birthDate": "1980-01-15"
+      }
+    }
+  ]
+}
+```
+
+---
+
+## 7. Link/Unlink Patient APIs
+
+### Link Patient (Confirm Probable Match)
+
+```http
+PUT /v2/org/{OrgId}/Patient/{PatientID}/PatientLink/{LinkID}/Link
+Authorization: Bearer <JWT_TOKEN>
+```
+
+Promotes a LOLA 1 link to LOLA 2 (confirmed).
+
+### Unlink Patient
+
+```http
+PUT /v2/org/{OrgId}/Patient/{PatientID}/PatientLink/{LinkID}/Unlink
+Authorization: Bearer <JWT_TOKEN>
+```
+
+Removes an existing link. Manually unlinked patients will NOT be auto-linked again.
+
+### Reset Patient Links
+
+```http
+PUT /v2/org/{OrgId}/Patient/{PatientID}/ResetLink
+Authorization: Bearer <JWT_TOKEN>
+```
+
+Detaches all LOLA 2 links. Patient may be re-linked in the future.
+
+---
+
+## 8. FHIR R4 Document Query (After Patient Match)
+
+Once you have the patient ID from matching, query for documents:
+
+### Request
+
+```http
+GET /v2/R4/DocumentReference?subject.id={AssigningAuthority}|{PatientID}&status=current
+Authorization: Bearer <JWT_TOKEN>
+```
+
+### Response
+
+```json
+{
+  "resourceType": "Bundle",
+  "entry": [
+    {
+      "fullUrl": "https://api.../v2/R4/Binary/{DocumentID}",
+      "resource": {
+        "resourceType": "DocumentReference",
+        "category": [
+          {
+            "coding": [
+              {
+                "code": "clinical-note",
+                "display": "Clinical Note",
+                "system": "http://hl7.org/fhir/us/core/CodeSystem/us-core-documentreference-category"
+              }
+            ]
+          }
+        ],
+        "content": [
+          {
+            "attachment": {
+              "url": "https://api.../v2/R4/Binary/{DocumentID}"
+            },
+            "format": {
+              "code": "urn:ihe:iti:xds:2017:mimeTypeSufficient",
+              "system": "http://ihe.net/fhir/ValueSet/IHE.FormatCode.codesystem"
+            }
+          }
+        ],
+        "masterIdentifier": {
+          "value": "{DocumentID}"
+        },
+        "status": "current",
+        "subject": {
+          "identifier": {
+            "assigner": {
+              "reference": "Organization Name"
+            },
+            "value": "patientId123"
+          }
+        }
+      }
+    }
+  ]
+}
+```
+
+---
+
+## 9. Error Handling
+
+### Error Response Structure
+
+```json
+{
+  "message": "Patient consent policy forbids access to this resource.",
+  "code": 1245,
+  "reference": "f57236f0-d4ad-11e2-8b8b-0800200c9a66",
+  "help": {"href": "http://rest.api.commonwellalliance.org/help/#consent"}
+}
+```
+
+### HTTP Status Codes
+
+| Code | Description |
+|------|-------------|
+| 200 | Success |
+| 400 | Bad Request - Invalid parameters |
+| 401 | Unauthorized - Invalid/expired JWT |
+| 403 | Forbidden - Insufficient permissions |
+| 404 | Not Found - Patient/resource not found |
+| 422 | Unprocessable Entity - Missing required demographics |
+| 500 | Internal Server Error |
+
+### Status Response Object
+
+```json
+{
+  "message": "Required field(s) missing: first and last name.",
+  "code": 400
+}
+```
+
+---
+
+## 10. Level of Link Assurance (LOLA)
+
+| Level | Description | Document Query |
+|-------|-------------|----------------|
+| **LOLA 1** | Probable match from MPI algorithm | ❌ Not allowed |
+| **LOLA 2** | Confirmed match (auto or manual) | ✅ Allowed |
+| **LOLA 3** | Validated with authoritative ID | ✅ Allowed |
+| **LOLA 4** | Validated with biometrics | ✅ Allowed |
+
+**Note:** Only LOLA 2+ links can be used for document query and retrieval.
+
+---
+
+## 11. Complete Workflow Example
+
+### Step 1: Create JWT Token
+
+```python
+import jwt
+from datetime import datetime, timedelta
+
+payload = {
+    "iss": "self",
+    "aud": "urn:commonwellalliance.org",
+    "nbf": int(datetime.utcnow().timestamp()),
+    "exp": int((datetime.utcnow() + timedelta(hours=8)).timestamp()),
+    "urn:oasis:names:tc:xacml:1.0:subject:subject-id": "CVS Portal User",
+    "urn:oasis:names:tc:xspa:1.0:subject:organization": "CVS Health",
+    "urn:oasis:names:tc:xspa:1.0:subject:organization-id": "2.16.840.1.113883.3.CVS",
+    "urn:oasis:names:tc:xspa:1.0:subject:purposeofuse": "REQUEST"
+}
+
+token = jwt.encode(payload, private_key, algorithm="RS256")
+```
+
+### Step 2: Create/Match Patient
+
+```python
+import requests
+
+response = requests.post(
+    "https://api.integration.commonwellalliance.lkopera.com/v2/org/2.16.840.1.113883.3.CVS/Patient",
+    json={
+        "identifier": [{"value": "CVS123", "system": "2.16.840.1.113883.3.CVS.1", "use": "official"}],
+        "name": [{"family": "Smith", "given": ["John"]}],
+        "gender": "M",
+        "birthDate": "1980-01-15",
+        "address": [{"postalCode": "02895"}]
+    },
+    headers={
+        "Authorization": f"Bearer {token}",
+        "Content-Type": "application/json"
+    }
+)
+```
+
+### Step 3: Get Patient Links
+
+```python
+patient_id = "CVS123%5E%5E%5E%262.16.840.1.113883.3.CVS.1%26ISO"
+links_response = requests.get(
+    f"https://api.../v2/org/2.16.840.1.113883.3.CVS/PatientLink/{patient_id}",
+    headers={"Authorization": f"Bearer {token}"}
+)
+```
+
+### Step 4: Query Documents (for each linked patient)
+
+```python
+for patient in links_response.json()["Patients"]:
+    patient_ref = patient["Patient"]["identifier"][0]
+    docs = requests.get(
+        f"https://api.../v2/R4/DocumentReference?subject.id={patient_ref['system']}|{patient_ref['value']}",
+        headers={"Authorization": f"Bearer {token}"}
+    )
+```
+
+---
+
+## 12. Reference Links
+
+- **CommonWell Specification V4.0**: https://specification.commonwellalliance.org/
+- **HL7 FHIR Patient $match**: https://hl7.org/fhir/patient-operation-match.html
+- **US Core Patient Profile**: https://hl7.org/fhir/us/core/StructureDefinition-us-core-patient.html
+- **CommonWell Management Portal**: https://portal.commonwellalliance.org/
+
+---
+
+## 13. Code Generation Prompt for Copilot
+
+Use this prompt with Copilot to generate the Patient Match API client:
+
+```
+Create a Python class called `PatientMatchAPI` that implements the CommonWell 
+Patient Match API with the following features:
+
+1. JWT token generation with all required claims for IAS (REQUEST purpose of use)
+2. Create/Update Patient endpoint (POST /v2/org/{OrgId}/Patient)
+3. Get Patient Links endpoint (GET /v2/org/{OrgId}/PatientLink/{PatientID})
+4. Get Probable Links endpoint (GET /v2/org/{OrgId}/ProbableLink/{PatientID})
+5. Link Patient endpoint (PUT /v2/org/{OrgId}/Patient/{PatientID}/PatientLink/{LinkID}/Link)
+6. Unlink Patient endpoint
+7. Reset Patient Links endpoint
+8. FHIR R4 Document Query endpoint
+
+Include:
+- Pydantic models for Patient, PatientMatchRequest, PatientMatchResponse
+- Proper error handling with custom exceptions
+- mTLS support with client certificates
+- Retry logic with exponential backoff
+- Logging throughout
+- Type hints
+- Example usage in main block
+```
+
+---
+
+*Document Version: 1.0*
+*Based on CommonWell Specification V4.0 and HL7 FHIR R4*
+*Last Updated: January 2026*
