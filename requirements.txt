@@ -1,0 +1,22 @@
+# CVS IAS CommonWell Integration - Dependencies
+# Install with: pip install -r requirements.txt
+
+# JWT handling (REQUIRED)
+PyJWT>=2.8.0
+
+# HTTP client (REQUIRED)
+requests>=2.31.0
+
+# Cryptography for certificate handling (REQUIRED)
+cryptography>=41.0.0
+
+# Environment variable management (REQUIRED)
+python-dotenv>=1.0.0
+
+# Optional - for JSON logging (can be removed if issues)
+# python-json-logger>=2.0.7
+
+# Optional - for testing (can be removed if not needed)
+# pytest>=7.4.0
+# pytest-cov>=4.1.0
+# responses>=0.24.0
